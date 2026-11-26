@@ -57,6 +57,11 @@ func DiscoverCredentialModels(ctx context.Context, auth *coreauth.Auth, cfg *con
 	}
 }
 
+// CredentialConfig resolves tenant-scoped settings for a credential.
+func CredentialConfig(cfg *config.Config, auth *coreauth.Auth) *config.Config {
+	return modeldiscovery.CredentialConfig(cfg, auth)
+}
+
 // CredentialModelFloor lists the compiled-in models a credential of a
 // self-listing provider registers while no credential of its provider has ever
 // fetched a list.

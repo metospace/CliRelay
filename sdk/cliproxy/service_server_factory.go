@@ -5,6 +5,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
+	apisdkbridge "github.com/router-for-me/CLIProxyAPI/v6/sdkbridge/api"
 )
 
 func (s *Service) buildServerOptions() []api.ServerOption {
@@ -15,6 +16,7 @@ func (s *Service) buildServerOptions() []api.ServerOption {
 	serverOptions = append(serverOptions, api.WithModelConfigMutatedCallback(func(tenantID string) {
 		s.onModelCatalogChanged(tenantID)
 	}))
+	serverOptions = append(serverOptions, apisdkbridge.WithCredentialModelRefresh(s.refreshAntigravityCredentialModels))
 	// Last resort of cluster config sync: a full reload that, unlike a local
 	// save, does not re-register every model.
 	serverOptions = append(serverOptions, api.WithConfigResyncCallback(func(updated *config.Config) {

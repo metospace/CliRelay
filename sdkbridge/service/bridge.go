@@ -135,6 +135,11 @@ func DiscoverCredentialModels(ctx context.Context, auth *coreauth.Auth, cfg *con
 	return internalserviceapp.DiscoverCredentialModels(ctx, auth, cfg, provider)
 }
 
+// CredentialConfig resolves the tenant configuration for a given credential.
+func CredentialConfig(cfg *config.Config, auth *coreauth.Auth) *config.Config {
+	return internalserviceapp.CredentialConfig(cfg, auth)
+}
+
 // CredentialModelFloor lists the compiled-in models a self-listing credential
 // registers while no credential of its provider has fetched a list.
 func CredentialModelFloor(provider string) []*sdkmodelcatalog.ModelInfo {

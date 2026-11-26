@@ -24,6 +24,7 @@ type serverOptionConfig struct {
 	postAuthHook               auth.PostAuthHook
 	configMutatedCallback      func(*config.Config)
 	modelConfigMutatedCallback func(tenantID string)
+	refreshCredentialModels    func(*auth.Auth) bool
 	configResyncCallback       func(*config.Config)
 }
 
@@ -101,6 +102,12 @@ func WithConfigMutatedCallback(fn func(*config.Config)) ServerOption {
 func WithModelConfigMutatedCallback(fn func(tenantID string)) ServerOption {
 	return func(cfg *serverOptionConfig) {
 		cfg.modelConfigMutatedCallback = fn
+	}
+}
+
+func WithCredentialModelRefresh(fn func(*auth.Auth) bool) ServerOption {
+	return func(cfg *serverOptionConfig) {
+		cfg.refreshCredentialModels = fn
 	}
 }
 

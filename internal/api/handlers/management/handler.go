@@ -47,6 +47,7 @@ type Handler struct {
 	postAuthHook         coreauth.PostAuthHook
 	onConfigMutated      func(*config.Config)
 	onModelConfigMutated func(tenantID string)
+	refreshAuthModels    func(*coreauth.Auth) bool
 	startTime            time.Time
 	accessManager        *sdkaccess.Manager
 	trendCacheMu         sync.Mutex
@@ -223,6 +224,8 @@ func (h *Handler) SetAuthManager(manager *coreauth.Manager) {
 func (h *Handler) SetConfigMutatedHook(fn func(*config.Config)) { h.onConfigMutated = fn }
 
 func (h *Handler) SetModelConfigMutatedHook(fn func(tenantID string)) { h.onModelConfigMutated = fn }
+
+func (h *Handler) SetCredentialModelRefresh(fn func(*coreauth.Auth) bool) { h.refreshAuthModels = fn }
 
 // SetAccessManager wires the request authentication access manager so management writes
 // (such as API key channel/model restrictions) can be applied immediately at runtime.
