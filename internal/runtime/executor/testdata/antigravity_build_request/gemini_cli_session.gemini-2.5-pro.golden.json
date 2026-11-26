@@ -2,7 +2,7 @@
     "contents": [
       {
         "role": "user",
-        "parts": [
+        "parts": [{"text":"\u003csystem_instructions\u003e\nYou are Gemini CLI.\n\u003c/system_instructions\u003e"},
           {
             "text": "Review main.go"
           }
@@ -83,13 +83,6 @@
         ]
       }
     ],
-    "systemInstruction": {
-      "parts": [
-        {
-          "text": "You are Gemini CLI."
-        }
-      ]
-    },
     "tools": [
       {
         "functionDeclarations": [

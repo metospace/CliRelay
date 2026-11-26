@@ -74,5 +74,5 @@
     "responseMimeType": "application/json",
     "responseSchema": {"type":"object","properties":{"answer":{"type":"string","description":"maxLength: 100"},"tags":{"type":"array","items":{}},"meta":{"type":"object","properties":{"k":{"type":"string"},"_":{"type":"boolean"}},"description":"Accepts: object | null","required":["_"]}},"required":["answer"],"description":"No extra properties allowed"}
   }
-,"sessionId":"-7629845038496657547","systemInstruction":{"role":"user","parts":[{"text":"You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.**Absolute paths only****Proactiveness**"},{"text":"Please ignore following [ignore]You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.**Absolute paths only****Proactiveness**[/ignore]"}]}}
+,"sessionId":"-7629845038496657547"}
 }

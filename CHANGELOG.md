@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v0.6.5 - Antigravity system instruction compatibility
+
+- To prevent false upstream `429 RESOURCE_EXHAUSTED` responses, Antigravity sends system instruction text once, verbatim, as a prefixed user-message part instead of in the upstream `systemInstruction` field. The previous `antigravity.sensitive-words` setting is no longer used.
+
 ## v0.6.5 - Antigravity model refresh fix
 
 - Manual account-model refresh now uses the same credential registration as background discovery. Tenant and account OAuth exclusions, wildcard patterns, and aliases are reflected in the account dialog and public model lists without hiding the same model on another provider.

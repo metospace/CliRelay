@@ -27,12 +27,9 @@ var antigravityBuildGoldenModels = []string{"claude-sonnet-4-5", "gemini-2.5-pro
 
 var antigravityGoldenRequestID = regexp.MustCompile(`"requestId":"agent-[0-9a-f-]{36}"`)
 
-// TestAntigravityBuildRequestGolden pins the body buildRequest sends upstream,
-// byte for byte. The golden files were first written by the implementation that
-// cleaned the whole payload (the scoped cleanup then had to match them), and
-// rewritten once when the cleanup was confined to the schemas a request declares:
-// the function calls and responses replayed in contents now go upstream as the
-// client sent them, and nothing else moved.
+// TestAntigravityBuildRequestGolden checks the upstream wire format across model
+// families, including the folded instruction, preserved function call/reply
+// history, and cleanup of declared schemas.
 //
 // The inputs are raw on purpose (tool schemas nobody has cleaned yet, function
 // calls whose arguments use schema keywords as data, indented and oddly spaced

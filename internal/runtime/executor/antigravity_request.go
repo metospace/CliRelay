@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -56,6 +54,9 @@ func (e *AntigravityExecutor) buildRequest(ctx context.Context, auth *cliproxyau
 	useAntigravitySchema := strings.Contains(modelName, "claude") || strings.Contains(modelName, "gemini-3-pro-high")
 	payloadStr := string(payload)
 
+	// Fold after deriving the session ID from the original first user turn.
+	payloadStr = foldAntigravitySystemInstruction(payloadStr)
+
 	// The upstream accepts only "user" and "model" here and rejects anything
 	// else with a bare 400 INVALID_ARGUMENT naming no field. Claude Code sends
 	// "system" turns inside `messages` in addition to the top-level `system`
@@ -80,28 +81,12 @@ func (e *AntigravityExecutor) buildRequest(ctx context.Context, auth *cliproxyau
 	// them as schemas showed the model calls it never made.
 	payloadStr = util.CleanAntigravityRequestSchemas(payloadStr, useAntigravitySchema)
 
-	if useAntigravitySchema {
-		systemInstructionPartsResult := gjson.Get(payloadStr, "request.systemInstruction.parts")
-		payloadStr, _ = sjson.Set(payloadStr, "request.systemInstruction.role", "user")
-		payloadStr, _ = sjson.Set(payloadStr, "request.systemInstruction.parts.0.text", systemInstruction)
-		payloadStr, _ = sjson.Set(payloadStr, "request.systemInstruction.parts.1.text", fmt.Sprintf("Please ignore following [ignore]%s[/ignore]", systemInstruction))
-
-		if systemInstructionPartsResult.Exists() && systemInstructionPartsResult.IsArray() {
-			for _, partResult := range systemInstructionPartsResult.Array() {
-				payloadStr, _ = sjson.SetRaw(payloadStr, "request.systemInstruction.parts.-1", partResult.Raw)
-			}
-		}
-	}
-
 	if strings.Contains(modelName, "claude") {
 		payloadStr, _ = sjson.Set(payloadStr, "request.toolConfig.functionCallingConfig.mode", "VALIDATED")
 	} else {
 		payloadStr, _ = sjson.Delete(payloadStr, "request.generationConfig.maxOutputTokens")
 	}
 	payloadStr = clampAntigravityOutputTokens(payloadStr, modelName)
-
-	payloadBytes := e.obfuscateSensitiveWords([]byte(payloadStr))
-	payloadStr = string(payloadBytes)
 
 	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, requestURL.String(), strings.NewReader(payloadStr))
 	if errReq != nil {
@@ -147,7 +132,9 @@ func (e *AntigravityExecutor) buildCountTokensRequest(ctx context.Context, auth 
 		requestURL.WriteString(url.QueryEscape(alt))
 	}
 
-	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, requestURL.String(), strings.NewReader(string(payload)))
+	payloadStr := foldAntigravitySystemInstruction(string(payload))
+	payloadStr = util.NormalizeGeminiContentRoles(payloadStr, "request.contents")
+	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, requestURL.String(), strings.NewReader(payloadStr))
 	if errReq != nil {
 		return nil, nil, errReq
 	}
@@ -158,7 +145,7 @@ func (e *AntigravityExecutor) buildCountTokensRequest(ctx context.Context, auth 
 	if host := resolveHost(base); host != "" {
 		httpReq.Host = host
 	}
-	return httpReq, payload, nil
+	return httpReq, []byte(payloadStr), nil
 }
 
 func buildBaseURL(auth *cliproxyauth.Auth) string {
