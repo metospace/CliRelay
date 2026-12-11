@@ -246,6 +246,34 @@ func TestRegisterModelsForAuth_UsesPreMergedExcludedModelsAttribute(t *testing.T
 	}
 }
 
+func TestAntigravityOAuthExclusionKeepsSameModelOnOtherProvider(t *testing.T) {
+	const shared = "gemini-2.5-flash"
+	const kept = "gemini-agv-test-kept"
+	service := &Service{cfg: &config.Config{
+		OAuthExcludedModels: map[string][]string{"antigravity": {shared}},
+	}}
+	agv := antigravityOAuthAuth("agv-oauth-exclusion-test")
+	other := &coreauth.Auth{
+		ID: "gemini-cli-oauth-exclusion-test", Provider: "gemini-cli", Status: coreauth.StatusActive,
+		Attributes: map[string]string{"auth_kind": "oauth"},
+	}
+	reg := GlobalModelRegistry()
+	t.Cleanup(func() {
+		reg.UnregisterClient(agv.ID)
+		reg.UnregisterClient(other.ID)
+	})
+	service.modelLists.store(agv.ID, agv.Provider, listedModels(agv.Provider, shared, kept), time.Now())
+	for _, a := range []*coreauth.Auth{agv, other} {
+		service.registerModelsForAuth(context.Background(), a)
+	}
+	if reg.ClientSupportsModel(agv.ID, shared) || !reg.ClientSupportsModel(agv.ID, kept) {
+		t.Fatalf("Antigravity model exclusion removed the wrong set: %v", modelIDs(reg.GetModelsForClient(agv.ID)))
+	}
+	if !reg.ClientSupportsModel(other.ID, shared) {
+		t.Fatalf("Antigravity exclusion removed %s from %s", shared, other.Provider)
+	}
+}
+
 func TestRegisterModelsForAuth_AddsUserModelConfigsForOAuthProvider(t *testing.T) {
 	usage.CloseDB()
 	dbPath := filepath.Join(t.TempDir(), "usage.db")

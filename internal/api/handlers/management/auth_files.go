@@ -49,7 +49,7 @@ func (h *Handler) ListAuthFiles(c *gin.Context) {
 // Query params:
 //   - name (required): auth file name or auth ID
 //   - refresh=1|true: force re-fetch live models from upstream.
-//     xai/antigravity: updates runtime registry when successful.
+//     antigravity: shows the credential's runtime registration after refresh.
 //     claude/codex: provider-level discovery cache (shared by same-type accounts);
 //     open auto-warms once and subsequent opens reuse cache; force refreshes
 //     cache. Does NOT RegisterClient-replace the static channel catalog.
@@ -73,7 +73,7 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 		c.Request.Context(),
 		h.authManager,
 		reg,
-		reg,
+		h.refreshAuthModels,
 		h.cfg,
 		tenantID,
 		name,

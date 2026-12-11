@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.6.5 - Antigravity model refresh fix
+
+- Manual account-model refresh now uses the same credential registration as background discovery. Tenant and account OAuth exclusions, wildcard patterns, and aliases are reflected in the account dialog and public model lists without hiding the same model on another provider.
+- An upstream error or empty listing leaves the last registered list unchanged. A successful listing with every model excluded removes any previous registration for that account.
+
 ## v0.4.6 - OAuth Identity Fingerprints and Updater Diagnostics - 2026-06-25
 
 ### Highlights

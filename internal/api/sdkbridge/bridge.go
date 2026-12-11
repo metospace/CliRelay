@@ -92,6 +92,10 @@ func WithModelConfigMutatedCallback(fn func(tenantID string)) ServerOption {
 	return coreapi.WithModelConfigMutatedCallback(fn)
 }
 
+func WithCredentialModelRefresh(fn func(*coreauth.Auth) bool) ServerOption {
+	return coreapi.WithCredentialModelRefresh(fn)
+}
+
 func WithConfigResyncCallback(fn func(*sdkconfig.Config)) ServerOption {
 	return coreapi.WithConfigResyncCallback(fn)
 }

@@ -291,8 +291,7 @@ func (s *Service) resolveConfigCodexKey(auth *coreauth.Auth) *config.CodexKey {
 	return nil
 }
 
-func (s *Service) oauthExcludedModels(provider, authKind string) []string {
-	cfg := s.cfg
+func oauthExcludedModels(cfg *config.Config, provider, authKind string) []string {
 	if cfg == nil {
 		return nil
 	}

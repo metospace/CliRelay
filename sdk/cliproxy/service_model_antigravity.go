@@ -4,25 +4,25 @@ import (
 	"strings"
 
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
 	log "github.com/sirupsen/logrus"
 )
 
-func (s *Service) backfillAntigravityModels(source *coreauth.Auth, primaryModels []*ModelInfo) {
+func (s *Service) backfillAntigravityModels(cfg *config.Config, source *coreauth.Auth, primaryModels []*ModelInfo) {
 	if s == nil || s.coreManager == nil || len(primaryModels) == 0 {
 		return
 	}
 
-	sourceID := ""
-	if source != nil {
-		sourceID = strings.TrimSpace(source.ID)
-	}
+	sourceID := source.ID
+	tenantID := coreauth.NormalizedTenantID(source.TenantID)
 
 	reg := GlobalModelRegistry()
 	if reg == nil {
 		return
 	}
 	for _, candidate := range s.coreManager.List() {
-		if candidate == nil || candidate.Disabled {
+		if candidate == nil || candidate.Disabled || candidate.Status == coreauth.StatusDisabled ||
+			coreauth.NormalizedTenantID(candidate.TenantID) != tenantID {
 			continue
 		}
 		candidateID := strings.TrimSpace(candidate.ID)
@@ -36,26 +36,20 @@ func (s *Service) backfillAntigravityModels(source *coreauth.Auth, primaryModels
 			continue
 		}
 
-		authKind := strings.ToLower(strings.TrimSpace(candidate.Attributes["auth_kind"]))
-		if authKind == "" {
-			if kind, _ := candidate.AccountInfo(); strings.EqualFold(kind, "api_key") {
-				authKind = "apikey"
-			}
-		}
-		excluded := s.oauthExcludedModels("antigravity", authKind)
-		if candidate.Attributes != nil {
-			if val, ok := candidate.Attributes["excluded_models"]; ok && strings.TrimSpace(val) != "" {
-				excluded = strings.Split(val, ",")
-			}
-		}
-
-		models := applyExcludedModels(primaryModels, excluded)
-		models = applyOAuthModelAlias(s.cfg, "antigravity", authKind, models)
+		authKind := modelRegistrationAuthKind(candidate)
+		excluded := modelRegistrationExclusions(cfg, candidate, "antigravity", authKind)
+		models := applyAntigravityOAuthAliases(cfg, authKind, applyExcludedModels(primaryModels, excluded), excluded)
 		if len(models) == 0 {
 			continue
 		}
 
-		reg.RegisterClient(candidateID, "antigravity", applyModelPrefixes(models, candidate.Prefix, s.cfg != nil && s.cfg.ForceModelPrefix))
+		reg.RegisterClient(candidateID, "antigravity", applyModelPrefixes(models, candidate.Prefix, cfg != nil && cfg.ForceModelPrefix))
 		log.Debugf("antigravity models backfilled for auth %s using primary model list", candidateID)
 	}
+}
+
+func applyAntigravityOAuthAliases(cfg *config.Config, authKind string, models []*ModelInfo, excluded []string) []*ModelInfo {
+	// The upstream IDs have already been filtered. An exclusion can also name
+	// an alias, so filter mapped IDs before publishing them.
+	return applyExcludedModels(applyOAuthModelAlias(cfg, "antigravity", authKind, models), excluded)
 }

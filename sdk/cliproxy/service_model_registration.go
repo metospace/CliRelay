@@ -2,11 +2,12 @@ package cliproxy
 
 import (
 	"context"
-	serviceapp "github.com/router-for-me/CLIProxyAPI/v6/sdkbridge/service"
 	"strings"
 
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
 	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
+	serviceapp "github.com/router-for-me/CLIProxyAPI/v6/sdkbridge/service"
 )
 
 // ModelInfo re-exports the SDK-visible model info structure.
@@ -109,14 +110,7 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 		GlobalModelRegistry().UnregisterClient(a.ID)
 		return
 	}
-	authKind := strings.ToLower(strings.TrimSpace(a.Attributes["auth_kind"]))
-	if authKind == "" {
-		if kind, _ := a.AccountInfo(); strings.EqualFold(kind, "api_key") {
-			authKind = "apikey"
-		} else if strings.EqualFold(kind, "oauth") {
-			authKind = "oauth"
-		}
-	}
+	authKind := modelRegistrationAuthKind(a)
 	if a.Attributes != nil {
 		if v := strings.TrimSpace(a.Attributes["gemini_virtual_primary"]); strings.EqualFold(v, "true") {
 			GlobalModelRegistry().UnregisterClient(a.ID)
@@ -138,14 +132,11 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 	if compatDetected && provider != "cline" && provider != "ollama-cloud" && provider != "commandcode" {
 		provider = "openai-compatibility"
 	}
-	excluded := s.oauthExcludedModels(provider, authKind)
-	// The synthesizer pre-merges per-account and global exclusions into the "excluded_models" attribute.
-	// If this attribute is present, it represents the complete list of exclusions and overrides the global config.
-	if a.Attributes != nil {
-		if val, ok := a.Attributes["excluded_models"]; ok && strings.TrimSpace(val) != "" {
-			excluded = strings.Split(val, ",")
-		}
+	registrationCfg := s.configSnapshot()
+	if provider == "antigravity" {
+		registrationCfg = serviceapp.CredentialConfig(registrationCfg, a)
 	}
+	excluded := modelRegistrationExclusions(registrationCfg, a, provider, authKind)
 	var models []*ModelInfo
 	branch := "catalog"
 	switch provider {
@@ -291,7 +282,12 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 			return
 		}
 	}
-	models = applyOAuthModelAlias(s.cfg, provider, authKind, models)
+	preAliasModels := models
+	if provider == "antigravity" {
+		models = applyAntigravityOAuthAliases(registrationCfg, authKind, models, excluded)
+	} else {
+		models = applyOAuthModelAlias(registrationCfg, provider, authKind, models)
+	}
 	// Applied after every filter: image models are entitlement-universal and never
 	// reported by chat discovery, so chat-model curation must not remove them.
 	models = serviceapp.WithRegisteredImageModels(provider, models)
@@ -301,15 +297,36 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 			key = strings.ToLower(strings.TrimSpace(a.Provider))
 		}
 		logModelRegistration(a, provider, authKind, branch, models)
-		GlobalModelRegistry().RegisterClient(a.ID, key, applyModelPrefixes(models, a.Prefix, s.cfg != nil && s.cfg.ForceModelPrefix))
+		GlobalModelRegistry().RegisterClient(a.ID, key, applyModelPrefixes(models, a.Prefix, registrationCfg != nil && registrationCfg.ForceModelPrefix))
 		if provider == "antigravity" {
-			s.backfillAntigravityModels(a, models)
+			s.backfillAntigravityModels(registrationCfg, a, preAliasModels)
 		}
 		return
 	}
 
 	logModelRegistration(a, provider, authKind, "none", nil)
 	GlobalModelRegistry().UnregisterClient(a.ID)
+}
+
+func modelRegistrationAuthKind(a *coreauth.Auth) string {
+	if kind := strings.ToLower(strings.TrimSpace(a.Attributes["auth_kind"])); kind != "" {
+		return kind
+	}
+	if kind, _ := a.AccountInfo(); strings.EqualFold(kind, "api_key") {
+		return "apikey"
+	} else if strings.EqualFold(kind, "oauth") {
+		return "oauth"
+	}
+	return ""
+}
+
+func modelRegistrationExclusions(cfg *config.Config, a *coreauth.Auth, provider, authKind string) []string {
+	// The synthesizer pre-merges tenant provider exclusions with account
+	// exclusions; the attribute is authoritative when present.
+	if value := a.Attributes["excluded_models"]; strings.TrimSpace(value) != "" {
+		return strings.Split(value, ",")
+	}
+	return oauthExcludedModels(cfg, provider, authKind)
 }
 
 func (s *Service) refreshRegisteredModels(ctx context.Context) {

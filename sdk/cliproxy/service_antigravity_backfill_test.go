@@ -54,7 +54,7 @@ func TestBackfillAntigravityModels_RegistersMissingAuth(t *testing.T) {
 	}
 	reg.RegisterClient(source.ID, "antigravity", primary)
 
-	service.backfillAntigravityModels(source, primary)
+	service.backfillAntigravityModels(service.cfg, source, primary)
 
 	got := reg.GetModelsForClient(target.ID)
 	if len(got) != 2 {
@@ -122,7 +122,7 @@ func TestBackfillAntigravityModels_RespectsExcludedModels(t *testing.T) {
 	}
 	reg.RegisterClient(source.ID, "antigravity", primary)
 
-	service.backfillAntigravityModels(source, primary)
+	service.backfillAntigravityModels(service.cfg, source, primary)
 
 	got := reg.GetModelsForClient(target.ID)
 	if len(got) != 1 {

@@ -79,27 +79,16 @@ func TestListModelEntriesBuildsPublicPayload(t *testing.T) {
 	}
 }
 
-type modelRegistrarStub struct {
-	calls int
-	last  struct {
-		clientID string
-		provider string
-		models   []*registry.ModelInfo
-	}
-}
+type modelRefreshStub struct{ calls int }
 
-func (s *modelRegistrarStub) RegisterClient(clientID, clientProvider string, models []*registry.ModelInfo) {
+func (s *modelRefreshStub) refresh(*coreauth.Auth) bool {
 	s.calls++
-	s.last.clientID = clientID
-	s.last.provider = clientProvider
-	s.last.models = models
+	return true
 }
 
 func TestListModelEntriesLiveForTenantCodexDoesNotReplaceRegistry(t *testing.T) {
 	ResetDiscoveryCacheForTest()
-	// Without a real upstream, refresh falls back to registry; registrar must not be called
-	// when live is empty. When we inject via a custom path, codex updateRegistry is false.
-	// Here we only assert the empty-live path never registers.
+	// Without a real upstream, Codex falls back to the registered list.
 	manager := coreauth.NewManager(nil, nil, nil)
 	if _, err := manager.Register(context.Background(), &coreauth.Auth{
 		ID:       "codex-auth",
@@ -111,12 +100,12 @@ func TestListModelEntriesLiveForTenantCodexDoesNotReplaceRegistry(t *testing.T) 
 	source := &modelSourceStub{
 		models: []*registry.ModelInfo{{ID: "gpt-5.5", DisplayName: "GPT-5.5", Type: "codex"}},
 	}
-	reg := &modelRegistrarStub{}
+	reg := &modelRefreshStub{}
 	models, label := ListModelEntriesLiveForTenant(
 		context.Background(),
 		manager,
 		source,
-		reg,
+		reg.refresh,
 		nil,
 		"",
 		"codex.json",
@@ -147,9 +136,9 @@ func TestListModelEntriesLiveWithoutRefreshUsesRegistryWhenNoDiscoveryCache(t *t
 	source := &modelSourceStub{
 		models: []*registry.ModelInfo{{ID: "gpt-static"}},
 	}
-	reg := &modelRegistrarStub{}
+	reg := &modelRefreshStub{}
 	models, label := ListModelEntriesLiveForTenant(
-		context.Background(), manager, source, reg, nil, "", "codex.json", false,
+		context.Background(), manager, source, reg.refresh, nil, "", "codex.json", false,
 	)
 	if label != "registry" || reg.calls != 0 || len(models) != 1 || models[0]["id"] != "gpt-static" {
 		t.Fatalf("label=%q calls=%d models=%#v", label, reg.calls, models)
@@ -175,18 +164,18 @@ func TestDiscoveryCacheSharedAcrossSameProviderAccounts(t *testing.T) {
 	source := &modelSourceStub{
 		models: []*registry.ModelInfo{{ID: "gpt-static-only"}},
 	}
-	reg := &modelRegistrarStub{}
+	reg := &modelRefreshStub{}
 
 	// Open without refresh must serve discovery cache, not static registry.
 	for _, name := range []string{"codex-a.json", "codex-b.json"} {
 		models, label := ListModelEntriesLiveForTenant(
-			context.Background(), manager, source, reg, nil, "", name, false,
+			context.Background(), manager, source, reg.refresh, nil, "", name, false,
 		)
 		if label != "upstream" {
 			t.Fatalf("%s source=%q, want upstream", name, label)
 		}
 		if reg.calls != 0 {
-			t.Fatalf("RegisterClient must not run for shared discovery, calls=%d", reg.calls)
+			t.Fatalf("credential refresh must not run for shared discovery, calls=%d", reg.calls)
 		}
 		// Discovery supplements the static catalog rather than replacing it, so the
 		// assertion is that the discovered models are served — not that they are
@@ -206,7 +195,7 @@ func TestDiscoveryCacheSharedAcrossSameProviderAccounts(t *testing.T) {
 		t.Fatalf("Register claude: %v", err)
 	}
 	claudeModels, claudeLabel := ListModelEntriesLiveForTenant(
-		context.Background(), manager, source, reg, nil, "", "claude-a.json", false,
+		context.Background(), manager, source, reg.refresh, nil, "", "claude-a.json", false,
 	)
 	// The point of this assertion is cache isolation: claude serves its own
 	// discovery result and none of codex's.
@@ -218,14 +207,14 @@ func TestDiscoveryCacheSharedAcrossSameProviderAccounts(t *testing.T) {
 	}
 	// codex still its own cache
 	codexModels, codexLabel := ListModelEntriesLiveForTenant(
-		context.Background(), manager, source, reg, nil, "", "codex-a.json", false,
+		context.Background(), manager, source, reg.refresh, nil, "", "codex-a.json", false,
 	)
 	if codexLabel != "upstream" || !containsModelID(codexModels, "gpt-5.6-sol") {
 		t.Fatalf("codex still shared cache: %#v label=%q", codexModels, codexLabel)
 	}
 }
 
-func TestDiscoveryCacheDoesNotReplaceRegistrar(t *testing.T) {
+func TestSharedDiscoveryDoesNotRefreshCredentialRegistration(t *testing.T) {
 	ResetDiscoveryCacheForTest()
 	storeDiscoveryCache("", "codex", []*registry.ModelInfo{{ID: "gpt-5.6-terra"}})
 	manager := coreauth.NewManager(nil, nil, nil)
@@ -235,13 +224,13 @@ func TestDiscoveryCacheDoesNotReplaceRegistrar(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 	source := &modelSourceStub{models: []*registry.ModelInfo{{ID: "static"}}}
-	reg := &modelRegistrarStub{}
+	reg := &modelRefreshStub{}
 	_, _ = ListModelEntriesLiveForTenant(
-		context.Background(), manager, source, reg, nil, "", "codex.json", true,
+		context.Background(), manager, source, reg.refresh, nil, "", "codex.json", true,
 	)
-	// force with no credentials fails warm; registrar still never called
+	// Force with no credentials fails to warm shared discovery.
 	if reg.calls != 0 {
-		t.Fatalf("RegisterClient calls=%d want 0", reg.calls)
+		t.Fatalf("credential refresh calls=%d want 0", reg.calls)
 	}
 }
 
@@ -263,10 +252,10 @@ func TestXAISharedDiscoveryCacheAcrossAccounts(t *testing.T) {
 		}
 	}
 	source := &modelSourceStub{models: []*registry.ModelInfo{{ID: "static-xai"}}}
-	reg := &modelRegistrarStub{}
+	reg := &modelRefreshStub{}
 	for _, name := range []string{"xai-a.json", "xai-b.json", "grok-c.json"} {
 		models, label := ListModelEntriesLiveForTenant(
-			context.Background(), manager, source, reg, nil, "", name, false,
+			context.Background(), manager, source, reg.refresh, nil, "", name, false,
 		)
 		if label != "upstream" {
 			t.Fatalf("%s label=%q want upstream", name, label)
@@ -276,7 +265,7 @@ func TestXAISharedDiscoveryCacheAcrossAccounts(t *testing.T) {
 		}
 	}
 	if reg.calls != 0 {
-		t.Fatalf("RegisterClient calls=%d want 0 for xai discovery path", reg.calls)
+		t.Fatalf("credential refresh calls=%d want 0 for xai discovery path", reg.calls)
 	}
 }
 
@@ -306,10 +295,10 @@ func TestKimiSharedDiscoveryServesCacheWithoutRegistrar(t *testing.T) {
 		t.Fatalf("Register kimi: %v", err)
 	}
 	source := &modelSourceStub{models: []*registry.ModelInfo{{ID: "kimi-k2"}}}
-	reg := &modelRegistrarStub{}
+	reg := &modelRefreshStub{}
 
 	models, label := ListModelEntriesLiveForTenant(
-		context.Background(), manager, source, reg, nil, "", "kimi-a.json", false,
+		context.Background(), manager, source, reg.refresh, nil, "", "kimi-a.json", false,
 	)
 	if label != "upstream" {
 		t.Fatalf("label=%q want upstream", label)
@@ -321,7 +310,7 @@ func TestKimiSharedDiscoveryServesCacheWithoutRegistrar(t *testing.T) {
 		t.Fatalf("static catalog leaked into the kimi discovery result: %#v", models)
 	}
 	if reg.calls != 0 {
-		t.Fatalf("RegisterClient calls=%d want 0 for kimi discovery path", reg.calls)
+		t.Fatalf("credential refresh calls=%d want 0 for kimi discovery path", reg.calls)
 	}
 }
 
@@ -335,11 +324,7 @@ func containsModelID(models []map[string]any, id string) bool {
 	return false
 }
 
-// Refreshing one account's models runs with that account's tenant configuration,
-// like its requests do (#1300). The account names its proxy by ID and each tenant
-// keeps its own pool; with the system configuration the ID reached the system
-// tenant's entry or no proxy, the refresh missed upstream, and the panel quietly
-// kept the old Antigravity list.
+// A Codex API key uses its own relay, and its proxy ID is tenant scoped.
 func TestLiveModelRefreshRunsWithTheAccountsTenantConfig(t *testing.T) {
 	ResetDiscoveryCacheForTest()
 	t.Cleanup(modeldiscovery.SetTenantConfigForTest(func(base *config.Config, tenantID string) config.Config {
@@ -348,21 +333,22 @@ func TestLiveModelRefreshRunsWithTheAccountsTenantConfig(t *testing.T) {
 		return tenantCfg
 	}))
 	var fetchedWith string
-	previous := fetchAntigravityModels
-	fetchAntigravityModels = func(_ context.Context, _ *coreauth.Auth, cfg *config.Config) []*sdkmodelcatalog.ModelInfo {
+	previous := fetchCodexModels
+	fetchCodexModels = func(_ context.Context, _ *coreauth.Auth, cfg *config.Config) []*sdkmodelcatalog.ModelInfo {
 		if cfg != nil {
 			fetchedWith = cfg.ProxyURL
 		}
-		return []*sdkmodelcatalog.ModelInfo{{ID: "gemini-3.1-pro", DisplayName: "Gemini 3.1 Pro"}}
+		return []*sdkmodelcatalog.ModelInfo{{ID: "gpt-test"}}
 	}
-	t.Cleanup(func() { fetchAntigravityModels = previous })
+	t.Cleanup(func() { fetchCodexModels = previous })
 
 	manager := coreauth.NewManager(nil, nil, nil)
 	if _, err := manager.Register(context.Background(), &coreauth.Auth{
-		ID:       "antigravity-auth",
-		FileName: "antigravity.json",
-		Provider: "antigravity",
-		TenantID: "tenant-a",
+		ID:         "codex-auth",
+		FileName:   "codex.json",
+		Provider:   "codex",
+		TenantID:   "tenant-a",
+		Attributes: map[string]string{"auth_kind": "apikey", "api_key": "fixture"},
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -373,10 +359,10 @@ func TestLiveModelRefreshRunsWithTheAccountsTenantConfig(t *testing.T) {
 		context.Background(),
 		manager,
 		&modelSourceStub{},
-		&modelRegistrarStub{},
+		nil,
 		system,
 		"tenant-a",
-		"antigravity.json",
+		"codex.json",
 		true,
 	)
 	if label != "upstream" {

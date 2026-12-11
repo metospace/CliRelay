@@ -225,47 +225,76 @@ func (s *Service) requestLiveModelList(authID, provider string) {
 	if s == nil || s.coreManager == nil || authID == "" {
 		return
 	}
-	st := &s.liveModels
-	st.mu.Lock()
-	ctx := st.ctx
-	if ctx == nil || st.stopped || ctx.Err() != nil {
-		st.mu.Unlock()
-		return
+	ctx, generation := s.liveModels.begin(authID, provider, false)
+	if ctx != nil {
+		go s.runLiveModelFetch(ctx, authID, provider, generation, false)
 	}
-	admitted, generation := st.admit(authID, provider)
+}
+
+// refreshAntigravityCredentialModels forces discovery through the same cache and
+// registration path as a background refresh. It never registers raw upstream models.
+func (s *Service) refreshAntigravityCredentialModels(auth *coreauth.Auth) bool {
+	const provider = "antigravity"
+	unlock := s.registrationLocks.lock(auth.ID)
+	current, ok := s.coreManager.GetByID(auth.ID)
+	if !ok || current.Disabled || current.Status == coreauth.StatusDisabled ||
+		!strings.EqualFold(strings.TrimSpace(current.Provider), provider) ||
+		coreauth.NormalizedTenantID(current.TenantID) != coreauth.NormalizedTenantID(auth.TenantID) {
+		unlock()
+		return false
+	}
+	ctx, generation := s.liveModels.begin(auth.ID, provider, true)
+	unlock()
+	if ctx == nil {
+		return false
+	}
+	// Bound the panel request even if it has to wait for an upstream slot.
+	ctx, cancel := context.WithTimeout(ctx, liveModelFetchTimeout)
+	defer cancel()
+	return s.runLiveModelFetch(ctx, auth.ID, provider, generation, true)
+}
+
+func (st *liveModelFetcher) begin(authID, provider string, force bool) (context.Context, uint64) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.ctx == nil || st.stopped || st.ctx.Err() != nil {
+		return nil, 0
+	}
+	admitted, generation := st.admit(authID, provider, force)
 	if !admitted {
-		st.mu.Unlock()
-		return
+		return nil, 0
 	}
 	st.wg.Add(1)
-	st.mu.Unlock()
-
-	go s.runLiveModelFetch(ctx, authID, provider, generation)
+	return st.ctx, generation
 }
 
 // admit marks a credential's fetch as running when one is due. Callers hold mu.
-func (st *liveModelFetcher) admit(authID, provider string) (bool, uint64) {
+func (st *liveModelFetcher) admit(authID, provider string, force bool) (bool, uint64) {
 	status := st.status[authID]
 	if status == nil {
 		status = &liveModelFetchStatus{}
 		st.status[authID] = status
 	}
-	now := st.now()
-	switch {
-	case status.inflight:
-		return false, status.generation
-	case status.failures > 0 && now.Before(status.retryAt):
-		return false, status.generation
-	case status.failures == 0 && !status.lastSuccess.IsZero() && now.Sub(status.lastSuccess) < st.freshFor:
-		return false, status.generation
+	if !force {
+		now := st.now()
+		switch {
+		case status.inflight:
+			return false, status.generation
+		case status.failures > 0 && now.Before(status.retryAt):
+			return false, status.generation
+		case status.failures == 0 && !status.lastSuccess.IsZero() && now.Sub(status.lastSuccess) < st.freshFor:
+			return false, status.generation
+		}
 	}
+	// A forced fetch supersedes an older fetch's generation, but uses the same
+	// concurrency limit and is invalidated on credential update/removal.
 	status.inflight = true
 	status.provider = provider
 	status.generation = st.nextGeneration(authID)
 	return true, status.generation
 }
 
-func (s *Service) runLiveModelFetch(ctx context.Context, authID, provider string, generation uint64) {
+func (s *Service) runLiveModelFetch(ctx context.Context, authID, provider string, generation uint64, force bool) bool {
 	st := &s.liveModels
 	defer st.wg.Done()
 	defer func() {
@@ -279,14 +308,14 @@ func (s *Service) runLiveModelFetch(ctx context.Context, authID, provider string
 	case st.slots <- struct{}{}:
 	case <-ctx.Done():
 		st.release(authID, generation)
-		return
+		return false
 	}
 	defer func() { <-st.slots }()
 
 	auth, ok := s.coreManager.GetByID(authID)
 	if !ok || auth == nil || auth.Disabled || auth.Status == coreauth.StatusDisabled {
 		st.forgetIfCurrent(authID, generation)
-		return
+		return false
 	}
 	// A fetch can wait for a concurrency slot while this credential is updated.
 	// Do not invoke the old provider fetch with a newer auth snapshot; the
@@ -294,7 +323,7 @@ func (s *Service) runLiveModelFetch(ctx context.Context, authID, provider string
 	if !strings.EqualFold(strings.TrimSpace(auth.Provider), strings.TrimSpace(provider)) || !st.generationCurrent(authID, provider, generation) {
 		st.forgetIfCurrent(authID, generation)
 		s.requestLiveModelListForCurrentAuth(authID)
-		return
+		return false
 	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, st.timeout)
@@ -303,7 +332,7 @@ func (s *Service) runLiveModelFetch(ctx context.Context, authID, provider string
 	if ctx.Err() != nil {
 		// Shutting down: the upstream did not fail, the fetch was cancelled.
 		st.release(authID, generation)
-		return
+		return false
 	}
 	if err == nil && len(models) == 0 {
 		err = errLiveModelListEmpty
@@ -312,10 +341,10 @@ func (s *Service) runLiveModelFetch(ctx context.Context, authID, provider string
 		if !s.liveFetchMatchesCurrentAuth(authID, provider) {
 			s.liveModels.forgetIfCurrent(authID, generation)
 			s.requestLiveModelListForCurrentAuth(authID)
-			return
+			return false
 		}
 		s.recordLiveModelListFailure(authID, provider, generation, err)
-		return
+		return false
 	}
 	// Validation and cache mutation share the registration lock with deletion and
 	// credential updates. This closes the narrow check/store race: a removal can
@@ -326,7 +355,7 @@ func (s *Service) runLiveModelFetch(ctx context.Context, authID, provider string
 		unlock()
 		st.forgetIfCurrent(authID, generation)
 		s.requestLiveModelListForCurrentAuth(authID)
-		return
+		return false
 	}
 	changed := s.modelLists.store(authID, provider, models, st.now())
 	if failures := st.recordSuccess(authID, generation); failures > 0 {
@@ -337,13 +366,16 @@ func (s *Service) runLiveModelFetch(ctx context.Context, authID, provider string
 	}
 	current, found := s.coreManager.GetByID(authID)
 	unlock()
-	if !changed || !found {
-		return
+	if !found {
+		return false
 	}
 	// Re-checking through registerModelsForAuth is intentional: an update may
 	// have arrived after this commit, and that function uses the manager's current
 	// credential rather than this fetch's stale snapshot.
-	s.registerModelsForAuth(ctx, current)
+	if changed || force {
+		s.registerModelsForAuth(ctx, current)
+	}
+	return true
 }
 
 func (s *Service) liveFetchMatchesCurrentAuth(authID, provider string) bool {

@@ -49,6 +49,11 @@ func WithModelConfigMutatedCallback(fn func(tenantID string)) ServerOption {
 	return internalapisdkbridge.WithModelConfigMutatedCallback(fn)
 }
 
+// WithCredentialModelRefresh delegates a manual refresh to the owning service.
+func WithCredentialModelRefresh(fn func(*coreauth.Auth) bool) ServerOption {
+	return internalapisdkbridge.WithCredentialModelRefresh(fn)
+}
+
 func WithConfigResyncCallback(fn func(*sdkconfig.Config)) ServerOption {
 	return internalapisdkbridge.WithConfigResyncCallback(fn)
 }

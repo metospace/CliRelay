@@ -17,10 +17,6 @@ type ModelSource interface {
 	GetModelsForClient(clientID string) []*registry.ModelInfo
 }
 
-type ModelRegistrar interface {
-	RegisterClient(clientID, clientProvider string, models []*registry.ModelInfo)
-}
-
 // Provider-level discovery for claude/codex/xai (Grok)/kimi lives in
 // internal/modeldiscovery, where credential registration reads the same lists. The
 // helpers below adapt it to the registry shape the panels render.
@@ -159,6 +155,11 @@ func ListModelEntriesForTenant(manager *coreauth.Manager, source ModelSource, te
 		return nil
 	}
 	authID := ModelLookupAuthIDForTenant(manager, tenantID, name)
+	if manager != nil {
+		if auth, ok := manager.GetByID(authID); ok && NormalizeTenantID(auth.TenantID) != NormalizeTenantID(tenantID) {
+			return modelEntriesFromRegistry(nil)
+		}
+	}
 	models := source.GetModelsForClient(authID)
 	return modelEntriesFromRegistry(models)
 }
@@ -174,7 +175,8 @@ func ListModelEntriesForTenant(manager *coreauth.Manager, source ModelSource, te
 //     source=upstream. Same-type accounts reuse the cache without re-hitting
 //     upstream until TTL or the next force.
 //   - antigravity:
-//     refresh=true updates runtime registry when live succeeds; open uses registry.
+//     refresh=true asks the runtime to refresh this credential's registration;
+//     both open and refresh display only the models registered for the account.
 //
 // When live fetch fails, falls back to the existing registry list so the UI
 // still shows known models.
@@ -182,7 +184,7 @@ func ListModelEntriesLiveForTenant(
 	ctx context.Context,
 	manager *coreauth.Manager,
 	source ModelSource,
-	registrar ModelRegistrar,
+	refreshCredential func(*coreauth.Auth) bool,
 	cfg *config.Config,
 	tenantID, name string,
 	refresh bool,
@@ -194,6 +196,12 @@ func ListModelEntriesLiveForTenant(
 		return ListModelEntriesForTenant(manager, source, tenantID, name), sourceLabel
 	}
 	provider := normalizeDiscoveryProvider(auth.Provider)
+	if provider == "antigravity" {
+		if refresh && refreshCredential != nil && refreshCredential(auth) {
+			sourceLabel = "upstream"
+		}
+		return ListModelEntriesForTenant(manager, source, tenantID, name), sourceLabel
+	}
 
 	// Shared discovery path for Claude / Codex / xAI (Grok) / Kimi: prefer
 	// provider cache on open, auto-warm on first miss, force re-fetch only when
@@ -220,7 +228,7 @@ func ListModelEntriesLiveForTenant(
 		return ListModelEntriesForTenant(manager, source, tenantID, name), sourceLabel
 	}
 
-	live, liveProvider, updateRegistry := fetchLiveModelsForAuth(ctx, auth, cfg)
+	live, liveProvider := fetchLiveModelsForAuth(ctx, auth, cfg)
 	if len(live) == 0 {
 		return ListModelEntriesForTenant(manager, source, tenantID, name), sourceLabel
 	}
@@ -229,15 +237,7 @@ func ListModelEntriesLiveForTenant(
 	// it supplements the static catalog instead of replacing the panel's view.
 	live = mergeDiscoveryWithStaticCatalog(liveProvider, live)
 
-	sourceLabel = "upstream"
-	if updateRegistry && registrar != nil {
-		providerKey := liveProvider
-		if providerKey == "" {
-			providerKey = provider
-		}
-		registrar.RegisterClient(auth.ID, providerKey, live)
-	}
-	return modelEntriesFromRegistry(live), sourceLabel
+	return modelEntriesFromRegistry(live), "upstream"
 }
 
 // warmSharedDiscovery fetches the shared list with this auth and stores it; see
@@ -259,33 +259,26 @@ func warmSharedDiscovery(
 
 // The per-account fetchers. Tests replace them to see what a refresh fetched with.
 var (
-	fetchClaudeModels      = executor.FetchClaudeModels
-	fetchCodexModels       = executor.FetchCodexModels
-	fetchAntigravityModels = executor.FetchAntigravityModels
+	fetchClaudeModels = executor.FetchClaudeModels
+	fetchCodexModels  = executor.FetchCodexModels
 )
 
-// fetchLiveModelsForAuth serves the per-account refresh path: providers without a
-// shared list, and Codex / Claude API keys whose relay has a catalog of its own.
-func fetchLiveModelsForAuth(ctx context.Context, auth *coreauth.Auth, cfg *config.Config) ([]*registry.ModelInfo, string, bool) {
+// fetchLiveModelsForAuth serves display-only discovery for Codex / Claude API
+// keys whose relay has a catalog of its own.
+func fetchLiveModelsForAuth(ctx context.Context, auth *coreauth.Auth, cfg *config.Config) ([]*registry.ModelInfo, string) {
 	if auth == nil {
-		return nil, "", false
+		return nil, ""
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	// Per-account model discovery must use the same tenant runtime configuration
-	// as the account's request path. In particular, ProxyID is resolved against
-	// the tenant's proxy pool; using the system config here can make a refresh
-	// miss upstream and silently fall back to an old Antigravity model cache.
+	// Resolve ProxyID against the credential tenant's pool, as requests do.
 	cfg = modeldiscovery.CredentialConfig(cfg, auth)
 
 	provider := normalizeDiscoveryProvider(auth.Provider)
-	// Preserve raw provider for non-shared fetch paths (antigravity, etc.).
-	rawProvider := strings.ToLower(strings.TrimSpace(auth.Provider))
 	var sdkModels []*sdkmodelcatalog.ModelInfo
-	updateRegistry := false
 	switch {
 	case provider == "claude":
 		// Display only: registration owns the runtime registry.
@@ -293,14 +286,10 @@ func fetchLiveModelsForAuth(ctx context.Context, auth *coreauth.Auth, cfg *confi
 	case provider == "codex":
 		// Display only: registration owns the runtime registry.
 		sdkModels = fetchCodexModels(fetchCtx, auth, cfg)
-	case rawProvider == "antigravity":
-		sdkModels = fetchAntigravityModels(fetchCtx, auth, cfg)
-		updateRegistry = true
-		provider = rawProvider
 	default:
-		return nil, rawProvider, false
+		return nil, provider
 	}
-	return cloneSDKModelsToRegistry(sdkModels), provider, updateRegistry
+	return cloneSDKModelsToRegistry(sdkModels), provider
 }
 
 func cloneSDKModelsToRegistry(models []*sdkmodelcatalog.ModelInfo) []*registry.ModelInfo {
