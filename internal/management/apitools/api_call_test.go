@@ -5,15 +5,8 @@ import (
 	"testing"
 )
 
-func TestAPICallAddrBlocked_AllowsPrivateAndLoopback(t *testing.T) {
-	// Intranet is allowed for management panel fetch (Docker / private / loopback).
+func TestAPICallAddrBlocked_RejectsPrivateAndLoopback(t *testing.T) {
 	allow := []string{
-		"127.0.0.1",
-		"::1",
-		"10.0.0.5",
-		"172.16.0.2",
-		"192.168.1.10",
-		"fd00::1",
 		"8.8.8.8",
 		"1.1.1.1",
 	}
@@ -25,7 +18,14 @@ func TestAPICallAddrBlocked_AllowsPrivateAndLoopback(t *testing.T) {
 	}
 
 	block := []string{
+		"127.0.0.1",
+		"::1",
+		"10.0.0.5",
+		"172.16.0.2",
+		"192.168.1.10",
+		"fd00::1",
 		"0.0.0.0",
+		"::ffff:127.0.0.1",
 		"169.254.169.254",
 		"100.64.0.1",
 		"198.18.0.1",
